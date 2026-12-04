@@ -66,7 +66,8 @@ export default async function HomePage() {
           className="absolute inset-x-0 bottom-0 -z-10 h-2/3 bg-gradient-to-t from-ink-900/80 to-transparent"
         />
         <div className="container-page w-full pt-36 pb-10 lg:pt-44 lg:pb-16">
-          <Reveal>
+          {/* Entrada en CSS: el titular se ve aunque el JavaScript tarde (no usa Reveal). */}
+          <div className="animate-rise">
             <p className="glass inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 font-medium text-sm">
               <MapPin className="size-4 text-teal-400" strokeWidth={2} aria-hidden="true" />
               {t("Hero.eyebrow")}
@@ -77,12 +78,10 @@ export default async function HomePage() {
               })}
             </h1>
             <p className="mt-6 max-w-2xl text-lead text-white/85">{t("Hero.subtitle")}</p>
-          </Reveal>
-          <Reveal delay={0.15} className="mt-10">
-            <div data-wa-float-avoid="">
-              <QuickPlanner />
-            </div>
-          </Reveal>
+          </div>
+          <div className="mt-10 animate-rise [animation-delay:150ms]" data-wa-float-avoid="">
+            <QuickPlanner />
+          </div>
           <ul className="mt-6 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-x-6">
             {[t("Hero.trust1"), t("Hero.trust2"), t("Hero.trust3")].map((item) => (
               <li key={item} className="flex items-center gap-2 font-medium text-sm text-white/85">

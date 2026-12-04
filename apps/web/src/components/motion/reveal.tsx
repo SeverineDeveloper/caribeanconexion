@@ -1,51 +1,115 @@
 "use client";
 
-import { motion, useReducedMotion, type Variants } from "motion/react";
-import type { ReactNode } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 
-// Curva y duraciones de docs/DESIGN.md §8. Con movimiento reducido no se anima nada.
-const EASE = [0.22, 1, 0.36, 1] as const;
+/*
+ * Aparición al hacer scroll (docs/DESIGN.md §8).
+ *
+ * El HTML del servidor llega siempre visible: si el JavaScript tarda o falla, la página se
+ * lee igual. Ya en el navegador, solo se ocultan los bloques que aún están por debajo de la
+ * pantalla, y aparecen cuando su borde superior entra en el 85 % inferior. Lo que ya está a
+ * la vista (o por encima, al recargar a mitad de página) se queda como llegó. Con
+ * movimiento reducido no se oculta nada. La transición está en globals.css ([data-reveal]).
+ */
 
-// Se dispara cuando el borde superior entra en el 85 % inferior de la pantalla. Con un
-// porcentaje del elemento («amount: 0.2») un bloque más alto que 5 pantallas (la lista de
-// excursiones en móvil) nunca llega al umbral y se queda invisible.
-const VIEWPORT = { once: true, amount: "some", margin: "0px 0px -15% 0px" } as const;
+type Phase = "static" | "hidden" | "shown";
+
+/** Borde inferior de la zona de disparo, igual al `rootMargin` del observador. */
+const TRIGGER = 0.85;
+/** Escalonado entre elementos de un grupo, con tope para que las listas largas no esperen. */
+const STAGGER_MS = 90;
+const STAGGER_MAX = 8;
+/**
+ * Tras aparecer, el bloque vuelve a "static" y deja de tener transición y retraso propios
+ * (si no, sus efectos hover heredarían el retraso). Cubre la transición más larga:
+ * 0,7 s + 0,15 s de retraso, o 0,6 s + 8 × 90 ms de escalonado.
+ */
+const SETTLE_MS = 1500;
+
+/**
+ * Se oculta al cargar solo lo que aún está por debajo de la zona de disparo. Lo que ya se
+ * ve, o quedó por encima (recarga a mitad de página), no se toca.
+ */
+export function startsHidden({
+  top,
+  viewportHeight,
+  reducedMotion,
+}: {
+  top: number;
+  viewportHeight: number;
+  reducedMotion: boolean;
+}): boolean {
+  return !reducedMotion && top >= viewportHeight * TRIGGER;
+}
+
+/**
+ * Devuelve un ref de función (sirve para cualquier etiqueta) y la fase actual.
+ * `onHide` (una función estable, de módulo) prepara el elemento justo antes de ocultarlo.
+ */
+function useReveal(onHide?: (el: HTMLElement) => void) {
+  const [el, setEl] = useState<HTMLElement | null>(null);
+  const [phase, setPhase] = useState<Phase>("static");
+
+  useEffect(() => {
+    if (
+      !el ||
+      !startsHidden({
+        top: el.getBoundingClientRect().top,
+        viewportHeight: window.innerHeight,
+        reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      })
+    ) {
+      return;
+    }
+    onHide?.(el);
+    setPhase("hidden");
+    let settle: number | undefined;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.isIntersecting) return;
+        setPhase("shown");
+        observer.disconnect();
+        settle = window.setTimeout(() => setPhase("static"), SETTLE_MS);
+      },
+      { rootMargin: `0px 0px -${Math.round((1 - TRIGGER) * 100)}% 0px` },
+    );
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(settle);
+    };
+  }, [el, onHide]);
+
+  return [setEl, phase] as const;
+}
 
 /** Aparece suavemente (fade + subida) al entrar en pantalla, una sola vez. */
 export function Reveal({
   children,
   className,
   delay = 0,
-  y = 28,
 }: {
   children: ReactNode;
   className?: string;
+  /** Retraso en segundos. */
   delay?: number;
-  y?: number;
 }) {
-  const reduce = useReducedMotion();
-  if (reduce) return <div className={className}>{children}</div>;
+  const [ref, phase] = useReveal();
+  const style = delay ? ({ "--reveal-delay": `${delay}s` } as CSSProperties) : undefined;
   return (
-    <motion.div
-      className={className}
-      initial={{ opacity: 0, y }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={VIEWPORT}
-      transition={{ duration: 0.7, ease: EASE, delay }}
-    >
+    <div ref={ref} className={className} data-reveal={phase} style={style}>
       {children}
-    </motion.div>
+    </div>
   );
 }
 
-const group: Variants = {
-  hidden: {},
-  shown: { transition: { staggerChildren: 0.09 } },
-};
-const item: Variants = {
-  hidden: { opacity: 0, y: 24 },
-  shown: { opacity: 1, y: 0, transition: { duration: 0.6, ease: EASE } },
-};
+function staggerChildren(group: HTMLElement) {
+  for (const [i, child] of Array.from(group.children).entries()) {
+    if (child instanceof HTMLElement) {
+      child.style.setProperty("--reveal-delay", `${Math.min(i, STAGGER_MAX) * STAGGER_MS}ms`);
+    }
+  }
+}
 
 type ListTag = "ul" | "ol" | "div";
 
@@ -53,45 +117,32 @@ type ListTag = "ul" | "ol" | "div";
 export function RevealGroup({
   children,
   className,
-  as = "ul",
+  as: Tag = "ul",
 }: {
   children: ReactNode;
   className?: string;
   as?: ListTag;
 }) {
-  const reduce = useReducedMotion();
-  const Tag = as;
-  if (reduce) return <Tag className={className}>{children}</Tag>;
-  const MotionTag = motion[as];
+  const [ref, phase] = useReveal(staggerChildren);
   return (
-    <MotionTag
-      className={className}
-      variants={group}
-      initial="hidden"
-      whileInView="shown"
-      viewport={VIEWPORT}
-    >
+    <Tag ref={ref} className={className} data-reveal-group={phase}>
       {children}
-    </MotionTag>
+    </Tag>
   );
 }
 
 export function RevealItem({
   children,
   className,
-  as = "li",
+  as: Tag = "li",
 }: {
   children: ReactNode;
   className?: string;
   as?: "li" | "div";
 }) {
-  const reduce = useReducedMotion();
-  const Tag = as;
-  if (reduce) return <Tag className={className}>{children}</Tag>;
-  const MotionTag = motion[as];
   return (
-    <MotionTag className={className} variants={item}>
+    <Tag className={className} data-reveal-item="">
       {children}
-    </MotionTag>
+    </Tag>
   );
 }

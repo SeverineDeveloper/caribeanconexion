@@ -6,10 +6,27 @@ import Image from "next/image";
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 
+/** "loading" hasta saber si arrancó; luego sigue los eventos reales del video. */
+type Status = "off" | "loading" | "playing" | "paused";
+
+/** El video solo se descarga en pantallas anchas, sin movimiento reducido ni ahorro de datos. */
+export function videoAllowed({
+  wide,
+  reducedMotion,
+  saveData,
+}: {
+  wide: boolean;
+  reducedMotion: boolean;
+  saveData: boolean;
+}): boolean {
+  return wide && !reducedMotion && !saveData;
+}
+
 /**
  * Fondo del hero: foto inmediata (LCP) y video encima cuando conviene cargarlo.
  * El video solo se descarga en pantallas ≥ 768 px, sin "ahorro de datos" y sin movimiento
- * reducido. Incluye botón de pausa (WCAG 2.2.2).
+ * reducido. Se muestra cuando de verdad se reproduce: si el navegador bloquea el autoplay,
+ * queda la foto y el botón ofrece reproducirlo. Botón de pausa siempre (WCAG 2.2.2).
  */
 export function HeroVideo({
   src,
@@ -20,30 +37,35 @@ export function HeroVideo({
   poster: StaticImageData;
   alt: string;
 }) {
-  const t = useTranslations("Common");
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [enabled, setEnabled] = useState(false);
-  const [ready, setReady] = useState(false);
-  const [playing, setPlaying] = useState(true);
+  const [status, setStatus] = useState<Status>("off");
+  const [shown, setShown] = useState(false);
 
   useEffect(() => {
-    const wide = window.matchMedia("(min-width: 768px)").matches;
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
-      ?.saveData;
-    setEnabled(wide && !reduce && !saveData);
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } })
+      .connection;
+    const allowed = videoAllowed({
+      wide: window.matchMedia("(min-width: 768px)").matches,
+      reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      saveData: connection?.saveData === true,
+    });
+    if (allowed) setStatus("loading");
   }, []);
+
+  // El atributo autoplay no basta en todos los casos (React no escribe el atributo
+  // `muted`, y algunos navegadores lo exigen): se pide la reproducción explícitamente.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (status !== "loading" || !video) return;
+    video.muted = true;
+    video.play().catch(() => setStatus("paused"));
+  }, [status]);
 
   function toggle() {
     const video = videoRef.current;
     if (!video) return;
-    if (video.paused) {
-      void video.play();
-      setPlaying(true);
-    } else {
-      video.pause();
-      setPlaying(false);
-    }
+    if (video.paused) video.play().catch(() => setStatus("paused"));
+    else video.pause();
   }
 
   return (
@@ -57,11 +79,11 @@ export function HeroVideo({
         sizes="100vw"
         className="-z-20 object-cover"
       />
-      {enabled && (
+      {status !== "off" && (
         <video
           ref={videoRef}
           className={`absolute inset-0 -z-20 size-full object-cover transition-opacity duration-1000 ${
-            ready ? "opacity-100" : "opacity-0"
+            shown ? "opacity-100" : "opacity-0"
           }`}
           autoPlay
           muted
@@ -70,25 +92,34 @@ export function HeroVideo({
           preload="auto"
           aria-hidden="true"
           tabIndex={-1}
-          onCanPlay={() => setReady(true)}
+          onPlaying={() => {
+            setShown(true);
+            setStatus("playing");
+          }}
+          onPause={() => setStatus("paused")}
         >
           <source src={src} type="video/mp4" />
         </video>
       )}
-      {enabled && ready && (
-        <button
-          type="button"
-          onClick={toggle}
-          aria-label={playing ? t("pauseVideo") : t("playVideo")}
-          className="glass absolute top-24 right-5 z-20 flex size-11 items-center justify-center rounded-full text-white transition hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-2 lg:top-28 lg:right-8"
-        >
-          {playing ? (
-            <Pause className="size-4" fill="currentColor" />
-          ) : (
-            <Play className="size-4" fill="currentColor" />
-          )}
-        </button>
+      {(status === "playing" || status === "paused") && (
+        <VideoToggle playing={status === "playing"} onToggle={toggle} />
       )}
     </>
+  );
+}
+
+/** Botón de pausa y reproducción del video de fondo (WCAG 2.2.2). */
+function VideoToggle({ playing, onToggle }: { playing: boolean; onToggle: () => void }) {
+  const t = useTranslations("Common");
+  const Icon = playing ? Pause : Play;
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-label={playing ? t("pauseVideo") : t("playVideo")}
+      className="glass absolute top-24 right-5 z-20 flex size-11 items-center justify-center rounded-full text-white transition hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-2 lg:top-28 lg:right-8"
+    >
+      <Icon className="size-4" fill="currentColor" />
+    </button>
   );
 }
